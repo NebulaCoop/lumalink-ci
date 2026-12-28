@@ -1,0 +1,34 @@
+name: Major tag
+
+# A release tag such as v1.2.0 moves the major tag (v1) to the same commit, so callers of NebulaCoop/lumalink-ci@v1
+# get it. Only the newest release of that major moves it: a pre-release (v1.3.0-beta.1) or an older tag pushed later
+# (v1.1.5 after v1.2.0) leaves it where it is.
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: write
+
+jobs:
+  move:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Point the major tag here
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          major=${TAG%%.*}
+          newest=$(git tag --list "$major.*.*" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          if [ "$newest" != "$TAG" ]; then
+            echo "$TAG is not the newest $major release ($newest is), so $major stays where it is."
+            exit 0
+          fi
+          git tag -f "$major" "$TAG^{commit}"
+          git push -f origin "refs/tags/$major"
+          echo "$major now points at $TAG ($(git rev-parse --short "$TAG^{commit}"))."

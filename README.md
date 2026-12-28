@@ -1,6 +1,6 @@
 # lumalink-ci
 
-A reusable GitHub Actions workflow that builds a [LumaLink](https://github.com/keepvaibin/lumalink) mod for
+A GitHub Action that builds a [LumaLink](https://github.com/keepvaibin/lumalink) mod for
 [Nebula](https://github.com/keepvaibin/nebula). It installs the latest LumaLink release, then runs
 `lumalink build`, `lumalink check` and `lumalink pack`, and keeps the `.luma` as the run's artifact. One Linux runner
 builds the mod's code for every platform Nebula loads mods on (Windows, Linux, macOS and Android).
@@ -19,9 +19,12 @@ on:
 
 jobs:
   build:
-    uses: NebulaCoop/lumalink-ci/.github/workflows/build-mod.yml@main
-    with:
-      mod: .   # the folder with luma.json
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: NebulaCoop/lumalink-ci@v1
+        with:
+          mod: .   # the folder with luma.json
 ```
 
 Each run then has the `.luma` as an artifact named `<id>-<version>`, a summary with the size of each platform's code,
@@ -29,6 +32,27 @@ and every problem `lumalink check` finds as an annotation on its file and line.
 
 The mod can sit at the top of its repository: only what a `.luma` holds (`luma.json`, `layers/`, `code/`, `media/`,
 `saves/`, `kit/`, `source/` and `tests/`) is built and packed, so `README.md`, `.github/` and the rest are left out.
+
+Use `ubuntu-24.04` (or `ubuntu-24.04-arm`), not `ubuntu-latest`: that is Ubuntu 26.04 now, and the clang that comes
+with LumaLink needs `libxml2.so.2`, which 26.04 dropped.
+
+`@v1` is the newest 1.x release of this action: each release tag (`v1.2.0`) moves `v1` to it. Pin a release
+(`@v1.2.0`) or a commit to stay on one.
+
+### As a job of its own
+
+The same build as a whole job, with the checkout done for you:
+
+```yaml
+jobs:
+  build:
+    uses: NebulaCoop/lumalink-ci/.github/workflows/build-mod.yml@v1
+    with:
+      mod: .
+```
+
+It takes the inputs below, `pack` as `true`/`false`, plus `runs-on` (default `ubuntu-24.04`), `ref` and `submodules`
+for the checkout. Its outputs are `artifact-name`, `luma-file`, `mod-id`, `mod-version` and `lumalink-version`.
 
 ## Inputs
 
@@ -43,16 +67,20 @@ All of them are optional.
 | `mods` | none | A folder of the mods this mod needs (folders and `.luma` files), relative to the repository. |
 | `game` | none | A `game.pak` already on the runner. Only a mod that places game files needs it, to pack. |
 | `pack` | `true` | Pack the `.luma`. With `false`, the built mod folder is the artifact instead. |
+| `upload` | `true` | Keep the `.luma` (or the built folder) as the run's artifact. |
 | `artifact-name` | `<id>-<version>` | The artifact's name. |
 | `retention-days` | the repository's | How many days the artifact is kept. |
-| `runs-on` | `ubuntu-24.04` | The runner: Linux x64 or ARM64 (LumaLink's Linux Setup is used). Not Ubuntu 26.04 (`ubuntu-latest`): the clang LumaLink comes with needs `libxml2.so.2`, which 26.04 dropped. |
-| `ref` | the run's commit | The commit, branch or tag to build. |
-| `submodules` | `false` | Check out submodules too (`true` or `recursive`). |
 
 ## Outputs
 
-`artifact-name`, `luma-file` (the `.luma`'s file name in the artifact, empty when `pack` is `false`), `mod-id`,
-`mod-version` and `lumalink-version` (the LumaLink it was built with).
+| Output | What it is |
+|---|---|
+| `luma-path` | The `.luma` on the runner (empty when `pack` is `false`), for later steps. |
+| `luma-file` | Its file name. |
+| `mod-path` | The built mod folder on the runner. |
+| `artifact-name` | The artifact it was kept as (empty when `upload` is `false`). |
+| `mod-id`, `mod-version` | From `luma.json`. |
+| `lumalink-version` | The LumaLink it was built with. |
 
 A release on each tag, with the `.luma` attached:
 
@@ -64,21 +92,17 @@ on:
     tags: ['v*']
 
 jobs:
-  build:
-    uses: NebulaCoop/lumalink-ci/.github/workflows/build-mod.yml@main
-
   release:
-    needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: ${{ needs.build.outputs.artifact-name }}
+      - uses: actions/checkout@v4
+      - id: mod
+        uses: NebulaCoop/lumalink-ci@v1
       - env:
           GH_TOKEN: ${{ github.token }}
-          LUMA: ${{ needs.build.outputs.luma-file }}
+          LUMA: ${{ steps.mod.outputs.luma-path }}
         run: gh release create "$GITHUB_REF_NAME" "$LUMA" --repo "$GITHUB_REPOSITORY" --generate-notes
 ```
 
@@ -91,5 +115,12 @@ runner that has a `game.pak` and pass its path as `game`.
 
 ## How it is tested
 
-`.github/workflows/test.yml` builds [the example mod](example/hello-mod) on every push and pull request and each
-Monday: once with the latest LumaLink, packed, and once with LumaLink 1.0.1, unpacked, and checks what callers get.
+`.github/workflows/test.yml` builds [the example mod](example/hello-mod) with this commit's action on every push and
+pull request and each Monday: once with the latest LumaLink, packed, and once with LumaLink 1.0.1, unpacked, and
+checks what callers get. The weekly run also tries `build-mod.yml`, which runs the released `v1`.
+
+## Releases
+
+Push a tag `v<major>.<minor>.<patch>` (`v1.0.0`). `.github/workflows/major-tag.yml` then points `v<major>` (`v1`) at
+it, so everyone on `@v1` gets it. A pre-release tag (`v1.1.0-beta.1`) or an older one pushed later leaves `v1` where
+it is.
