@@ -23,7 +23,7 @@ jobs:
       mod-id: ${{ steps.build.outputs.mod-id }}
       mod-version: ${{ steps.build.outputs.mod-version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: build
         uses: ./
         with:
@@ -46,7 +46,7 @@ jobs:
       luma-file: ${{ steps.build.outputs.luma-file }}
       lumalink-version: ${{ steps.build.outputs.lumalink-version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: build
         uses: ./
         with:
