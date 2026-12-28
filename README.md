@@ -21,7 +21,7 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: NebulaCoop/lumalink-ci@v1
         with:
           mod: .   # the folder with luma.json
@@ -97,7 +97,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: mod
         uses: NebulaCoop/lumalink-ci@v1
       - env:
