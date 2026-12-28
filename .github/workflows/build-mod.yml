@@ -52,9 +52,11 @@ on:
         type: number
         default: 0
       runs-on:
-        description: The runner. LumaLink's Linux Setup is used, so a Linux x64 or ARM64 runner.
+        description: >-
+          The runner: Linux x64 or ARM64, since LumaLink's Linux Setup is used. Ubuntu 24.04 because the clang that
+          comes with LumaLink needs libxml2.so.2, which Ubuntu 26.04 (ubuntu-latest) no longer has.
         type: string
-        default: ubuntu-latest
+        default: ubuntu-24.04
       ref:
         description: The commit, branch or tag to check out. Empty means the one that started the run.
         type: string
@@ -130,6 +132,13 @@ jobs:
           chmod +x "$setup"
           "$setup" --silent --folder "$RUNNER_TEMP/lumalink" --no-path --no-menu --no-update-check
           echo "$RUNNER_TEMP/lumalink" >> "$GITHUB_PATH"
+          # The compiler LumaLink comes with links to some of the system's libraries: say which are missing here,
+          # rather than as seven failed links.
+          missing=$(ldd "$RUNNER_TEMP"/lumalink/toolchain/bin/* 2> /dev/null | awk '/not found/ {print $1}' | sort -u | tr '\n' ' ')
+          if [ -n "$missing" ]; then
+            echo "::error::This runner lacks libraries the compiler in LumaLink needs: $missing. Use ubuntu-24.04 (or ubuntu-24.04-arm) for runs-on."
+            exit 1
+          fi
           version=$("$RUNNER_TEMP/lumalink/lumalink" --version | head -1 | awk '{print $2}')
           if [ -n "$WANTED" ] && [ "$WANTED" != latest ] && [ "$version" != "${WANTED#v}" ]; then
             echo "::error::Asked for LumaLink ${WANTED#v} but Setup installed $version."

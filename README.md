@@ -45,7 +45,7 @@ All of them are optional.
 | `pack` | `true` | Pack the `.luma`. With `false`, the built mod folder is the artifact instead. |
 | `artifact-name` | `<id>-<version>` | The artifact's name. |
 | `retention-days` | the repository's | How many days the artifact is kept. |
-| `runs-on` | `ubuntu-latest` | The runner: Linux, x64 or ARM64 (LumaLink's Linux Setup is used). |
+| `runs-on` | `ubuntu-24.04` | The runner: Linux x64 or ARM64 (LumaLink's Linux Setup is used). Not Ubuntu 26.04 (`ubuntu-latest`): the clang LumaLink comes with needs `libxml2.so.2`, which 26.04 dropped. |
 | `ref` | the run's commit | The commit, branch or tag to build. |
 | `submodules` | `false` | Check out submodules too (`true` or `recursive`). |
 
