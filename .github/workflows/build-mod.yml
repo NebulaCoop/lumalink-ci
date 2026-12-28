@@ -96,7 +96,7 @@ jobs:
       mod-version: ${{ steps.build.outputs.mod-version }}
       lumalink-version: ${{ steps.build.outputs.lumalink-version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref }}
           submodules: ${{ inputs.submodules }}
