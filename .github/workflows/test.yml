@@ -1,0 +1,59 @@
+name: Test
+
+# Builds the example mod with build-mod.yml, the way a mod's repository calls it: with the latest LumaLink, and with
+# a pinned one without packing. Weekly too, so a new LumaLink release that changes something shows up here first.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  latest:
+    uses: ./.github/workflows/build-mod.yml
+    with:
+      mod: example/hello-mod
+
+  pinned:
+    uses: ./.github/workflows/build-mod.yml
+    with:
+      mod: example/hello-mod
+      lumalink-version: 1.0.1
+      pack: false
+      artifact-name: hello-mod-folder
+      retention-days: 1
+
+  result:
+    name: Result
+    needs: [latest, pinned]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.latest.outputs.artifact-name }}
+          path: latest
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.pinned.outputs.artifact-name }}
+          path: pinned
+      - name: The outputs and artifacts are what callers get
+        shell: bash
+        env:
+          LUMA: ${{ needs.latest.outputs.luma-file }}
+          ID: ${{ needs.latest.outputs.mod-id }}
+          VERSION: ${{ needs.latest.outputs.mod-version }}
+          LATEST: ${{ needs.latest.outputs.lumalink-version }}
+          PINNED: ${{ needs.pinned.outputs.lumalink-version }}
+          PINNED_LUMA: ${{ needs.pinned.outputs.luma-file }}
+        run: |
+          set -euo pipefail
+          echo "latest: $LUMA, LumaLink $LATEST; pinned: LumaLink $PINNED"
+          [ "$ID" = lumalink-ci.hello ] && [ "$VERSION" = 0.1.0 ]
+          [ "$LUMA" = "$ID-$VERSION.luma" ] && [ -s "latest/$LUMA" ]
+          [ "$PINNED" = 1.0.1 ] && [ -z "$PINNED_LUMA" ]
+          [ -f pinned/luma.json ] && [ -f pinned/code/linux-x64/mod.so ] && [ -f pinned/code/windows-x64/mod.dll ]

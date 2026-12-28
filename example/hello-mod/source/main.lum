@@ -1,0 +1,4 @@
+// The example mod lumalink-ci's own test builds: it writes one line to the log when the game starts.
+on start {
+    log "Hello from a mod built by lumalink-ci"
+}
