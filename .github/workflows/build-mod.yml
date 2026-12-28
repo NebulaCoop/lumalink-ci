@@ -1,0 +1,320 @@
+name: Build LumaLink mod
+
+# A reusable workflow that builds, checks and packs a LumaLink mod (.luma) with the official LumaLink release, then
+# keeps the .luma as the run's artifact. Call it from a mod's own repository:
+#
+#   jobs:
+#     build:
+#       uses: NebulaCoop/lumalink-ci/.github/workflows/build-mod.yml@main
+#       with:
+#         mod: .            # the folder with luma.json
+#
+# Every input is optional. README.md lists them all.
+on:
+  workflow_call:
+    inputs:
+      mod:
+        description: The mod folder (the one with luma.json), relative to the repository.
+        type: string
+        default: .
+      lumalink-version:
+        description: The LumaLink release to build with, "latest" or a version such as 1.0.1.
+        type: string
+        default: latest
+      lumalink-repository:
+        description: The GitHub repository whose releases LumaLink Setup is downloaded from.
+        type: string
+        default: keepvaibin/lumalink
+      target:
+        description: The game target (nebula-2.0, 2.0 or its name). Empty means the newest the LumaLink release has.
+        type: string
+        default: ''
+      mods:
+        description: A folder of the mods this mod needs (folders and .luma files), relative to the repository.
+        type: string
+        default: ''
+      game:
+        description: >-
+          A game.pak already on the runner, for the rules that read the game's files (a mod that places game files
+          needs it to pack). Empty means none.
+        type: string
+        default: ''
+      pack:
+        description: Pack the .luma. When false, the built mod folder is kept as the artifact instead.
+        type: boolean
+        default: true
+      artifact-name:
+        description: The artifact's name. Empty means <id>-<version> from luma.json.
+        type: string
+        default: ''
+      retention-days:
+        description: Days the artifact is kept. 0 means the repository's default.
+        type: number
+        default: 0
+      runs-on:
+        description: >-
+          The runner: Linux x64 or ARM64, since LumaLink's Linux Setup is used. Ubuntu 24.04 because the clang that
+          comes with LumaLink needs libxml2.so.2, which Ubuntu 26.04 (ubuntu-latest) no longer has.
+        type: string
+        default: ubuntu-24.04
+      ref:
+        description: The commit, branch or tag to check out. Empty means the one that started the run.
+        type: string
+        default: ''
+      submodules:
+        description: Check out submodules too (true, false or recursive).
+        type: string
+        default: 'false'
+    outputs:
+      artifact-name:
+        description: The artifact the .luma (or the built folder) was kept as.
+        value: ${{ jobs.build.outputs.artifact-name }}
+      luma-file:
+        description: The .luma's file name inside the artifact (empty when pack is false).
+        value: ${{ jobs.build.outputs.luma-file }}
+      mod-id:
+        description: The mod's id from luma.json.
+        value: ${{ jobs.build.outputs.mod-id }}
+      mod-version:
+        description: The mod's version from luma.json.
+        value: ${{ jobs.build.outputs.mod-version }}
+      lumalink-version:
+        description: The LumaLink version it was built with.
+        value: ${{ jobs.build.outputs.lumalink-version }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ inputs.mod }}
+    runs-on: ${{ inputs.runs-on }}
+    outputs:
+      artifact-name: ${{ steps.keep.outputs.name }}
+      luma-file: ${{ steps.pack.outputs.file }}
+      mod-id: ${{ steps.mod.outputs.id }}
+      mod-version: ${{ steps.mod.outputs.version }}
+      lumalink-version: ${{ steps.lumalink.outputs.version }}
+    env:
+      LUMALINK_NO_UPDATE_CHECK: '1'
+      MOD: ${{ inputs.mod }}
+      TARGET: ${{ inputs.target }}
+      MODS: ${{ inputs.mods }}
+      GAME: ${{ inputs.game }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          submodules: ${{ inputs.submodules }}
+
+      - name: Install LumaLink
+        id: lumalink
+        shell: bash
+        env:
+          WANTED: ${{ inputs.lumalink-version }}
+          REPOSITORY: ${{ inputs.lumalink-repository }}
+        run: |
+          set -euo pipefail
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64) asset=LumaLink-Setup-linux-x64 ;;
+            Linux-ARM64) asset=LumaLink-Setup-linux-arm64 ;;
+            *) echo "::error::LumaLink is installed with its Linux Setup: use a Linux x64 or ARM64 runner (this one is $RUNNER_OS $RUNNER_ARCH). It builds the mod for every platform."; exit 1 ;;
+          esac
+          if [ -z "$WANTED" ] || [ "$WANTED" = latest ]; then
+            url="https://github.com/$REPOSITORY/releases/latest/download/$asset"
+          else
+            url="https://github.com/$REPOSITORY/releases/download/v${WANTED#v}/$asset"
+          fi
+          setup="$RUNNER_TEMP/$asset"
+          echo "Downloading $url"
+          curl -fsSL --retry 3 -o "$setup" "$url" ||
+            { echo "::error::No LumaLink Setup at $url. Is \"$WANTED\" a release of $REPOSITORY?"; exit 1; }
+          chmod +x "$setup"
+          "$setup" --silent --folder "$RUNNER_TEMP/lumalink" --no-path --no-menu --no-update-check
+          echo "$RUNNER_TEMP/lumalink" >> "$GITHUB_PATH"
+          # The compiler LumaLink comes with links to some of the system's libraries: say which are missing here,
+          # rather than as seven failed links.
+          missing=$(ldd "$RUNNER_TEMP"/lumalink/toolchain/bin/* 2> /dev/null | awk '/not found/ {print $1}' | sort -u | tr '\n' ' ')
+          if [ -n "$missing" ]; then
+            echo "::error::This runner lacks libraries the compiler in LumaLink needs: $missing. Use ubuntu-24.04 (or ubuntu-24.04-arm) for runs-on."
+            exit 1
+          fi
+          version=$("$RUNNER_TEMP/lumalink/lumalink" --version | head -1 | awk '{print $2}')
+          if [ -n "$WANTED" ] && [ "$WANTED" != latest ] && [ "$version" != "${WANTED#v}" ]; then
+            echo "::error::Asked for LumaLink ${WANTED#v} but Setup installed $version."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "LumaLink $version"
+
+      - name: Read the mod
+        id: mod
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -f "$MOD/luma.json" ]; then
+            echo "::error::$MOD/luma.json is missing: set the mod input to the folder with luma.json."
+            exit 1
+          fi
+          id=$(jq -er '.id' "$MOD/luma.json")
+          version=$(jq -er '.version' "$MOD/luma.json")
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # A copy of the mod with only what a .luma holds, so a mod at the top of its repository (beside README.md,
+          # .github/ and the rest) builds as well as one in a folder of its own. The list is the validator's (L107).
+          src=$(realpath "$MOD")
+          stage="$RUNNER_TEMP/mod/$(basename "$src")"
+          mkdir -p "$stage"
+          shopt -s dotglob nullglob
+          left=()
+          for entry in "$src"/*; do
+            name=$(basename "$entry")
+            case $name in
+              luma.json | layers | code | media | saves | kit | source | tests) cp -a "$entry" "$stage/" ;;
+              *) left+=("$name") ;;
+            esac
+          done
+          if [ ${#left[@]} -gt 0 ]; then
+            echo "Not part of a .luma, so left out: ${left[*]}"
+          fi
+          echo "STAGE=$stage" >> "$GITHUB_ENV"
+          # The options the LumaLink commands below take, one word per line, so a folder with spaces stays whole.
+          {
+            if [ -n "$TARGET" ]; then printf -- '--target\n%s\n' "$TARGET"; fi
+            if [ -n "$MODS" ]; then printf -- '--mods\n%s\n' "$(realpath "$MODS")"; fi
+          } > "$RUNNER_TEMP/lumalink-options"
+          {
+            if [ -n "$GAME" ]; then printf -- '--game\n%s\n' "$(realpath "$GAME")"; fi
+          } > "$RUNNER_TEMP/lumalink-game"
+          echo "$id $version"
+
+      - name: Build
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t options < "$RUNNER_TEMP/lumalink-options"
+          lumalink build "$STAGE" "${options[@]}"
+          # lumalink build adds the platforms it built for to luma.json; the repository's copy should have them too.
+          if ! cmp -s "$STAGE/luma.json" "$MOD/luma.json"; then
+            echo "::warning file=$MOD/luma.json::lumalink build changed luma.json (the diff is in the log). Run lumalink build on your PC and commit luma.json."
+            diff -u "$MOD/luma.json" "$STAGE/luma.json" || true
+          fi
+
+      - name: Check
+        if: ${{ !cancelled() && steps.mod.outcome == 'success' }}
+        shell: bash
+        env:
+          BUILT: ${{ steps.build.outcome }}
+          PACK: ${{ inputs.pack }}
+        run: |
+          set +e -uo pipefail
+          mapfile -t options < "$RUNNER_TEMP/lumalink-options"
+          mapfile -t game < "$RUNNER_TEMP/lumalink-game"
+          options+=("${game[@]}")
+          if [ "$BUILT" != success ]; then
+            echo "The build failed, so the code is missing (L500, L501): fix the build's errors first."
+          fi
+          lumalink check "$STAGE" "${options[@]}"
+          status=$?
+          lumalink check "$STAGE" --json "${options[@]}" > "$RUNNER_TEMP/check.json" 2> /dev/null
+          # Each problem as an annotation on its file and line.
+          python3 - "$RUNNER_TEMP/check.json" "$MOD" "$(basename "$STAGE")" <<'PY'
+          import json, os, re, sys
+
+          report, mod, folder = json.load(open(sys.argv[1])), sys.argv[2], sys.argv[3]
+
+          def at(path):
+              return os.path.normpath(os.path.join(mod, path))
+
+          def clean(text):
+              return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+          def kind(level):
+              return {"error": "error", "warning": "warning"}.get(level, "notice")
+
+          for f in report.get("findings", []):
+              # With a failed build the code is missing; that is the build's error, not one more.
+              if os.environ.get("BUILT") != "success" and f.get("code") in ("L500", "L501"):
+                  continue
+              where = []
+              if f.get("file") and f["file"] != folder:
+                  where.append(f"file={at(f['file'])}")
+                  if f.get("line"):
+                      where.append(f"line={f['line']}")
+                      if f.get("column"):
+                          where.append(f"col={f['column']}")
+              where.append(f"title={f.get('code', 'LumaLink')}")
+              print(f"::{kind(f.get('level'))} {','.join(where)}::{clean(f.get('message', ''))}")
+
+          for s in report.get("script", []):
+              m = re.match(r"(error|warning|note) (\w+): (.*) \(([^()]+):(\d+):(\d+)\)$", s.get("text", ""))
+              if m:
+                  print(f"::{kind(m[1])} file={at(m[4])},line={m[5]},col={m[6]},title={m[2]}::{clean(m[3])}")
+
+          hint = ""
+          if os.environ.get("PACK") == "true":
+              hint = " Packing needs every rule checked: give the game input, or set pack to false."
+          for n in report.get("not_checked", []):
+              print(f"::warning title={n.get('code')} not checked::{clean(n.get('because', ''))} "
+                    f"(places: {n.get('places', 0)}).{hint}")
+          PY
+          exit $status
+
+      - name: Pack
+        id: pack
+        if: ${{ inputs.pack }}
+        shell: bash
+        env:
+          ID: ${{ steps.mod.outputs.id }}
+          VERSION: ${{ steps.mod.outputs.version }}
+        run: |
+          set -euo pipefail
+          mapfile -t options < "$RUNNER_TEMP/lumalink-options"
+          mapfile -t game < "$RUNNER_TEMP/lumalink-game"
+          options+=("${game[@]}")
+          mkdir -p "$RUNNER_TEMP/dist"
+          file="$ID-$VERSION.luma"
+          lumalink pack "$STAGE" -o "$RUNNER_TEMP/dist/$file" "${options[@]}"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+
+      - name: Summary
+        id: keep
+        shell: bash
+        env:
+          NAME: ${{ inputs.artifact-name }}
+          ID: ${{ steps.mod.outputs.id }}
+          VERSION: ${{ steps.mod.outputs.version }}
+          PACKED: ${{ steps.pack.outputs.file }}
+          LUMALINK: ${{ steps.lumalink.outputs.version }}
+        run: |
+          set -euo pipefail
+          name=${NAME:-$ID-$VERSION}
+          if [ -n "$PACKED" ]; then path="$RUNNER_TEMP/dist/$PACKED"; else path="$STAGE"; fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+          {
+            echo "### $ID $VERSION"
+            echo
+            echo "Built with LumaLink $LUMALINK."
+            if [ -n "$PACKED" ]; then
+              echo "Packed as \`$PACKED\` ($(du -h "$path" | cut -f1)), kept as the artifact \`$name\`."
+            else
+              echo "Not packed: the built mod folder is kept as the artifact \`$name\`."
+            fi
+            echo
+            echo '| Platform | Code |'
+            echo '|---|---|'
+            for f in "$STAGE"/code/*/mod.*; do
+              [ -e "$f" ] || continue
+              echo "| $(basename "$(dirname "$f")") | $(du -h "$f" | cut -f1) |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the mod
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.keep.outputs.name }}
+          path: ${{ steps.keep.outputs.path }}
+          retention-days: ${{ inputs.retention-days }}
+          if-no-files-found: error

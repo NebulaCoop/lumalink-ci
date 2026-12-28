@@ -1,0 +1,21 @@
+{
+  "format": "1.1",
+  "id": "lumalink-ci.hello",
+  "version": "0.1.0",
+  "name": "Hello from CI",
+  "summary": "The example mod lumalink-ci builds to test its workflow.",
+  "authors": [
+    "Mackery"
+  ],
+  "game": {
+    "id": "RMG",
+    "regions": [
+      "RMGE01",
+      "RMGP01",
+      "RMGJ01",
+      "RMGK01"
+    ]
+  },
+  "nebula": ">=2.0.0",
+  "code": { "platforms": ["windows-x64", "linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "android-arm64", "android-x64"] }
+}
