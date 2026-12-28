@@ -1,7 +1,8 @@
 name: Test
 
-# Builds the example mod with build-mod.yml, the way a mod's repository calls it: with the latest LumaLink, and with
-# a pinned one without packing. Weekly too, so a new LumaLink release that changes something shows up here first.
+# Builds the example mod with this commit's action (action.yml), the way a mod's repository uses it: with the latest
+# LumaLink, and with a pinned one without packing. Weekly too, so a new LumaLink release that changes something
+# shows up here first. The weekly and hand-started runs also try build-mod.yml, which runs the released v1.
 on:
   push:
     branches: [main]
@@ -15,17 +16,52 @@ permissions:
 
 jobs:
   latest:
-    uses: ./.github/workflows/build-mod.yml
-    with:
-      mod: example/hello-mod
+    runs-on: ubuntu-24.04
+    outputs:
+      luma-file: ${{ steps.build.outputs.luma-file }}
+      artifact-name: ${{ steps.build.outputs.artifact-name }}
+      mod-id: ${{ steps.build.outputs.mod-id }}
+      mod-version: ${{ steps.build.outputs.mod-version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: build
+        uses: ./
+        with:
+          mod: example/hello-mod
+      - name: The outputs name the .luma
+        shell: bash
+        env:
+          PATH_: ${{ steps.build.outputs.luma-path }}
+          FILE: ${{ steps.build.outputs.luma-file }}
+          MOD_PATH: ${{ steps.build.outputs.mod-path }}
+        run: |
+          set -euo pipefail
+          [ -s "$PATH_" ] && [ "$(basename "$PATH_")" = "$FILE" ]
+          [ -f "$MOD_PATH/code/linux-x64/mod.so" ] && [ ! -e "$MOD_PATH/README.md" ]
 
   pinned:
+    runs-on: ubuntu-24.04
+    outputs:
+      artifact-name: ${{ steps.build.outputs.artifact-name }}
+      luma-file: ${{ steps.build.outputs.luma-file }}
+      lumalink-version: ${{ steps.build.outputs.lumalink-version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: build
+        uses: ./
+        with:
+          mod: example/hello-mod
+          lumalink-version: 1.0.1
+          pack: 'false'
+          artifact-name: hello-mod-folder
+          retention-days: 1
+
+  workflow:
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     uses: ./.github/workflows/build-mod.yml
     with:
       mod: example/hello-mod
-      lumalink-version: 1.0.1
-      pack: false
-      artifact-name: hello-mod-folder
+      artifact-name: hello-mod-from-workflow
       retention-days: 1
 
   result:
@@ -47,12 +83,10 @@ jobs:
           LUMA: ${{ needs.latest.outputs.luma-file }}
           ID: ${{ needs.latest.outputs.mod-id }}
           VERSION: ${{ needs.latest.outputs.mod-version }}
-          LATEST: ${{ needs.latest.outputs.lumalink-version }}
           PINNED: ${{ needs.pinned.outputs.lumalink-version }}
           PINNED_LUMA: ${{ needs.pinned.outputs.luma-file }}
         run: |
           set -euo pipefail
-          echo "latest: $LUMA, LumaLink $LATEST; pinned: LumaLink $PINNED"
           [ "$ID" = lumalink-ci.hello ] && [ "$VERSION" = 0.1.0 ]
           [ "$LUMA" = "$ID-$VERSION.luma" ] && [ -s "latest/$LUMA" ]
           [ "$PINNED" = 1.0.1 ] && [ -z "$PINNED_LUMA" ]
